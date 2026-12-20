@@ -1,0 +1,30 @@
+name: stamhoofd-to-twizzit
+
+services:
+  sync:
+    image: mcr.microsoft.com/playwright/python:v1.66.1-noble
+    working_dir: /app
+    volumes:
+      - ./:/app
+    env_file:
+      - .env
+    environment:
+      TZ: Europe/Brussels
+    restart: unless-stopped
+    command: sleep infinity
+    labels:
+      ofelia.enabled: "true"
+      ofelia.job-exec.sync.schedule: "0 */2 * * * *"
+      ofelia.job-exec.sync.command: "sh -c './convert && python importer/import.py'"
+      ofelia.job-exec.sync.no-overlap: "true"
+
+  scheduler:
+    image: mcuadros/ofelia:latest
+    command: daemon --docker
+    restart: unless-stopped
+    depends_on:
+      - sync
+    environment:
+      TZ: Europe/Brussels
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
