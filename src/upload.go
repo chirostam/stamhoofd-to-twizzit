@@ -24,10 +24,17 @@ import (
 //	                             for matching contacts (#import-update-licence-<id>).
 //	                             If the import fails on that step, re-record it with
 //	                             `playwright codegen` and set it here.
-//	TWIZZIT_SESSION              saved login session, default twizzit-session.json (keep private)
+//	TWIZZIT_SESSION_DIR          directory for persisted session (default: uses TWIZZIT_SESSION or cwd)
+//	TWIZZIT_SESSION              saved login session file, default twizzit-session.json (keep private)
+//	PLAYWRIGHT_SCREENSHOTS_DIR   directory for screenshots, default screenshots
 //	HEADLESS=0                   watch the browser while debugging
 
 const twizzitLoginURL = "https://app.twizzit.com/v2/login?locale=nl"
+
+type uploadOptions struct {
+	SessionDir     string
+	ScreenshotsDir string
+}
 
 // stepError is panicked by must() and turned back into an error by
 // uploadToTwizzit, so the long Playwright sequence stays readable.
@@ -48,11 +55,28 @@ func ulog(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
 }
 
-func uploadScreenshot(page playwright.Page, label string) {
+func resolveSessionPath(sessionDir string) string {
+	if sessionDir != "" {
+		if strings.HasSuffix(strings.ToLower(sessionDir), ".json") {
+			return sessionDir
+		}
+		return filepath.Join(sessionDir, "twizzit-session.json")
+	}
+	return envOr("TWIZZIT_SESSION", "twizzit-session.json")
+}
+
+func resolveScreenshotsDir(screenshotsDir string) string {
+	if screenshotsDir != "" {
+		return screenshotsDir
+	}
+	return "screenshots"
+}
+
+func uploadScreenshot(page playwright.Page, screenshotsDir, label string) {
 	if page == nil {
 		return
 	}
-	dir := "screenshots"
+	dir := resolveScreenshotsDir(screenshotsDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		ulog("could not create %s: %v", dir, err)
 		return
@@ -104,7 +128,7 @@ func requireEnv(name string) string {
 	return v
 }
 
-func uploadToTwizzit(csvPath string) (err error) {
+func uploadToTwizzit(csvPath string, opts uploadOptions) (err error) {
 	info, serr := os.Stat(csvPath)
 	if serr != nil {
 		return fmt.Errorf("%s not found: %w", csvPath, serr)
@@ -117,7 +141,8 @@ func uploadToTwizzit(csvPath string) (err error) {
 		return aerr
 	}
 
-	statePath := envOr("TWIZZIT_SESSION", "twizzit-session.json")
+	statePath := resolveSessionPath(opts.SessionDir)
+	screenshotsDir := resolveScreenshotsDir(opts.ScreenshotsDir)
 	headless := os.Getenv("HEADLESS") != "0"
 
 	pw, rerr := playwright.Run()
@@ -159,12 +184,12 @@ func uploadToTwizzit(csvPath string) (err error) {
 			}
 			err = se.err
 			ulog("FAILED: %v", err)
-			uploadScreenshot(page, "fail")
+			uploadScreenshot(page, screenshotsDir, "fail")
 		}
 	}()
 
 	twizzitLogin(page, context, statePath)
-	twizzitRunImport(page, absCSV)
+	twizzitRunImport(page, absCSV, screenshotsDir)
 	ulog("import finished")
 	return nil
 }
@@ -198,19 +223,22 @@ func twizzitLogin(page playwright.Page, context playwright.BrowserContext, state
 		must(errors.New("wrong username or password"), "login failed")
 	}
 
+	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
+		must(err, "creating session directory")
+	}
 	_, err = context.StorageState(playwright.BrowserContextStorageStateOptions{
 		Path: playwright.String(statePath),
 	})
 	must(err, "saving session")
 	must(os.Chmod(statePath, 0o600), "protecting session file")
-	ulog("login OK, session saved")
+	ulog("login OK, session saved to %s", statePath)
 }
 
 // twizzitRunImport drives the import wizard. Selectors come from
 // `playwright codegen`. The counts in the labels ("Maak N nieuwe contacten
 // aan", "N overeenkomende contacten") change from day to day, so they are
 // matched with a regex instead of the recorded number.
-func twizzitRunImport(page playwright.Page, csvPath string) {
+func twizzitRunImport(page playwright.Page, csvPath, screenshotsDir string) {
 	orgID := envOr("TWIZZIT_ORG_ID", "54059")
 	licenceID := envOr("UPDATE_LICENCE_ID", "53047")
 	url := "https://app.twizzit.com/v2/clubmanager?organization-id=" + orgID
@@ -267,6 +295,6 @@ func twizzitRunImport(page playwright.Page, csvPath string) {
 	// the result screen so you can check what happened on each run.
 	closeLink := page.GetByRole(*playwright.AriaRoleLink, playwright.PageGetByRoleOptions{Name: "Sluiten"})
 	must(closeLink.WaitFor(playwright.LocatorWaitForOptions{Timeout: playwright.Float(180_000)}), "waiting for import to finish")
-	uploadScreenshot(page, "import-result")
+	uploadScreenshot(page, screenshotsDir, "import-result")
 	must(closeLink.Click(), "closing result screen")
 }

@@ -1,0 +1,5 @@
+.git
+.env
+*.csv
+twizzit-session.json
+screenshots

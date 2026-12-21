@@ -11,7 +11,8 @@
 //
 // With -upload the CSV is also imported into Twizzit through a headless
 // browser. This needs TWIZZIT_USER and TWIZZIT_PASS (and optionally
-// TWIZZIT_ORG_ID, UPDATE_LICENCE_ID, HEADLESS=0) in the .env file, plus a
+// TWIZZIT_ORG_ID, UPDATE_LICENCE_ID, TWIZZIT_SESSION_DIR,
+// PLAYWRIGHT_SCREENSHOTS_DIR, HEADLESS=0) in the .env file, plus a
 // one-time browser install:
 //
 //	go run github.com/playwright-community/playwright-go/cmd/playwright install --with-deps chromium
@@ -65,39 +66,41 @@ func main() {
 	}
 
 	var (
-		out         = flag.String("out", "contact_import.csv", "output CSV file")
-		orgID       = flag.String("org", envOr("STAMHOOFD_ORG_ID", ""), "organization ID (or STAMHOOFD_ORG_ID)")
-		apiKey      = flag.String("key", "", "API key (prefer the STAMHOOFD_API_KEY env var)")
-		baseURL     = flag.String("base-url", "", "override API base URL (default https://<org>.api.stamhoofd.app)")
-		version     = flag.String("api-version", "v398", "API version path segment")
-		filter      = flag.String("filter", "", `Stamhoofd filter as JSON, e.g. '{"registrations":{"$elemMatch":{"periodId":"<id>"}}}'`)
-		limit       = flag.Int("limit", 100, "members per request (100 is the maximum for organization API keys)")
-		delay       = flag.Duration("delay", 1100*time.Millisecond, "pause between page requests (API limit: 1 req/s sustained)")
-		dateFormat  = flag.String("date-format", "02/01/2006", "Go layout for dates (02/01/2006 = dd/mm/yyyy, 2006-01-02 = ISO)")
-		tz          = flag.String("tz", "Europe/Brussels", "time zone used to turn timestamps into a calendar date")
-		defaultLang = flag.String("default-language", "nl", "language used when a member has none set (nl/fr/en)")
-		parentAddr  = flag.Bool("parent-address", true, "use the first parent's address when the member has none")
-		parentCont  = flag.Bool("parent-contacts", true, "also include parents' e-mail addresses and phone numbers")
-		includeRRN  = flag.Bool("rrn", true, "fill Rijksregisternummer (when known); use -rrn=false to leave it empty")
-		period      = flag.String("period", "", "registration period ID for the 'afdeling' columns (default: the organization's current period, if the API reports it)")
-		countryFmt  = flag.String("country-format", "nl", `how "Land" is written: nl (België), en (Belgium), code (BE) or none (leave empty). Twizzit rejected "Belgium" and "BE"`)
-		countryPfx  = flag.String("country-prefix", "", `prefix for calling codes in landnummer/landcode columns ("" gives 32, "+" gives +32)`)
-		emailTypeM  = flag.String("email-type-member", "", `value for "E-mail n type" when the address is the member's own`)
-		emailTypeP  = flag.String("email-type-parent", "", `value for "E-mail n type" when the address is a parent's`)
-		mobileType  = flag.String("mobile-type", "Persoonlijk", `value for "Mobiel n type"`)
-		memberFunc  = flag.String("member-function", "", `value for "Contactfunctie afdeling n" (Twizzit requires one whenever an afdeling is filled; must match a contact function in Twizzit exactly)`)
-		seasonFlag  = flag.String("season", "", `value for "Chirojeugd Vlaanderen Lidmaatschap seizoen" (default: derived from today's date, e.g. 2026-2027)`)
-		memStart    = flag.String("membership-start", "", `membership start date, written as-is (default: 16 September of the season, in -date-format)`)
-		memEnd      = flag.String("membership-end", "", `membership end date, written as-is (default: 31 August of the season, in -date-format)`)
-		socialYes   = flag.String("social-yes", "1", `"Sociaal tarief" value for members with verminderd lidgeld in Stamhoofd`)
-		socialNo    = flag.String("social-no", "0", `"Sociaal tarief" value for all other members`)
-		afdelingen  = flag.Bool("afdelingen", false, `also fill "Naam afdeling", "Contactfunctie afdeling" and "Datum toegevoegd aan afdeling" (off by default; needs matching afdelingen and contact functions in Twizzit)`)
-		leaderGroup = flag.String("leader-group", "Leiding", `Stamhoofd group whose members are leaders (case-insensitive)`)
-		leaderType  = flag.String("leader-type", "Leiding", `"Type lidmaatschap" for members of the leader group`)
-		memberType  = flag.String("member-type", "Lid", `"Type lidmaatschap" for everyone else`)
-		bom         = flag.Bool("bom", false, "write a UTF-8 BOM (helps Excel recognise accents)")
-		semicolon   = flag.Bool("semicolon", false, "use ; as separator instead of ,")
-		upload      = flag.Bool("upload", false, "after writing the CSV, upload it to Twizzit with a headless browser (needs TWIZZIT_USER / TWIZZIT_PASS)")
+		out            = flag.String("out", "contact_import.csv", "output CSV file")
+		orgID          = flag.String("org", envOr("STAMHOOFD_ORG_ID", ""), "organization ID (or STAMHOOFD_ORG_ID)")
+		apiKey         = flag.String("key", "", "API key (prefer the STAMHOOFD_API_KEY env var)")
+		baseURL        = flag.String("base-url", "", "override API base URL (default https://<org>.api.stamhoofd.app)")
+		version        = flag.String("api-version", "v398", "API version path segment")
+		filter         = flag.String("filter", "", `Stamhoofd filter as JSON, e.g. '{"registrations":{"$elemMatch":{"periodId":"<id>"}}}'`)
+		limit          = flag.Int("limit", 100, "members per request (100 is the maximum for organization API keys)")
+		delay          = flag.Duration("delay", 1100*time.Millisecond, "pause between page requests (API limit: 1 req/s sustained)")
+		dateFormat     = flag.String("date-format", "02/01/2006", "Go layout for dates (02/01/2006 = dd/mm/yyyy, 2006-01-02 = ISO)")
+		tz             = flag.String("tz", "Europe/Brussels", "time zone used to turn timestamps into a calendar date")
+		defaultLang    = flag.String("default-language", "nl", "language used when a member has none set (nl/fr/en)")
+		parentAddr     = flag.Bool("parent-address", true, "use the first parent's address when the member has none")
+		parentCont     = flag.Bool("parent-contacts", true, "also include parents' e-mail addresses and phone numbers")
+		includeRRN     = flag.Bool("rrn", true, "fill Rijksregisternummer (when known); use -rrn=false to leave it empty")
+		period         = flag.String("period", "", "registration period ID for the 'afdeling' columns (default: the organization's current period, if the API reports it)")
+		countryFmt     = flag.String("country-format", "nl", `how "Land" is written: nl (België), en (Belgium), code (BE) or none (leave empty). Twizzit rejected "Belgium" and "BE"`)
+		countryPfx     = flag.String("country-prefix", "", `prefix for calling codes in landnummer/landcode columns ("" gives 32, "+" gives +32)`)
+		emailTypeM     = flag.String("email-type-member", "", `value for "E-mail n type" when the address is the member's own`)
+		emailTypeP     = flag.String("email-type-parent", "", `value for "E-mail n type" when the address is a parent's`)
+		mobileType     = flag.String("mobile-type", "Persoonlijk", `value for "Mobiel n type"`)
+		memberFunc     = flag.String("member-function", "", `value for "Contactfunctie afdeling n" (Twizzit requires one whenever an afdeling is filled; must match a contact function in Twizzit exactly)`)
+		seasonFlag     = flag.String("season", "", `value for "Chirojeugd Vlaanderen Lidmaatschap seizoen" (default: derived from today's date, e.g. 2026-2027)`)
+		memStart       = flag.String("membership-start", "", `membership start date, written as-is (default: 16 September of the season, in -date-format)`)
+		memEnd         = flag.String("membership-end", "", `membership end date, written as-is (default: 31 August of the season, in -date-format)`)
+		socialYes      = flag.String("social-yes", "1", `"Sociaal tarief" value for members with verminderd lidgeld in Stamhoofd`)
+		socialNo       = flag.String("social-no", "0", `"Sociaal tarief" value for all other members`)
+		afdelingen     = flag.Bool("afdelingen", false, `also fill "Naam afdeling", "Contactfunctie afdeling" and "Datum toegevoegd aan afdeling" (off by default; needs matching afdelingen and contact functions in Twizzit)`)
+		leaderGroup    = flag.String("leader-group", "Leiding", `Stamhoofd group whose members are leaders (case-insensitive)`)
+		leaderType     = flag.String("leader-type", "Leiding", `"Type lidmaatschap" for members of the leader group`)
+		memberType     = flag.String("member-type", "Lid", `"Type lidmaatschap" for everyone else`)
+		bom            = flag.Bool("bom", false, "write a UTF-8 BOM (helps Excel recognise accents)")
+		semicolon      = flag.Bool("semicolon", false, "use ; as separator instead of ,")
+		sessionDir     = flag.String("session-dir", envOr("TWIZZIT_SESSION_DIR", ""), "directory for the saved Twizzit session (or TWIZZIT_SESSION_DIR)")
+		screenshotsDir = flag.String("screenshots-dir", envOr("PLAYWRIGHT_SCREENSHOTS_DIR", ""), "directory for Playwright screenshots (or PLAYWRIGHT_SCREENSHOTS_DIR)")
+		upload         = flag.Bool("upload", false, "after writing the CSV, upload it to Twizzit with a headless browser (needs TWIZZIT_USER / TWIZZIT_PASS)")
 	)
 	var skipGroups, renameGroups, groupFuncs listFlag
 	flag.Var(&skipGroups, "skip-group", `Stamhoofd group to leave out of the afdeling columns, e.g. -skip-group Leiding (repeatable)`)
@@ -252,7 +255,11 @@ func main() {
 		if err := f.Close(); err != nil {
 			fatal("closing %s: %v", *out, err)
 		}
-		if err := uploadToTwizzit(*out); err != nil {
+		err := uploadToTwizzit(*out, uploadOptions{
+			SessionDir:     *sessionDir,
+			ScreenshotsDir: *screenshotsDir,
+		})
+		if err != nil {
 			fatal("uploading to Twizzit: %v", err)
 		}
 	}
