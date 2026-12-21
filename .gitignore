@@ -1,6 +1,5 @@
 .env
 contact_import.csv
 .DS_Store
-venv
 twizzit-session.json
 .screenshots

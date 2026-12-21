@@ -9,8 +9,16 @@
 //	# ... or export them in your shell (real environment variables win over .env)
 //	go run ./src -out contact_import.csv
 //
-// Dependencies: github.com/joho/godotenv (.env) and
-// github.com/nyaruka/phonenumbers (phone parsing). Run `go mod tidy` once.
+// With -upload the CSV is also imported into Twizzit through a headless
+// browser. This needs TWIZZIT_USER and TWIZZIT_PASS (and optionally
+// TWIZZIT_ORG_ID, UPDATE_LICENCE_ID, HEADLESS=0) in the .env file, plus a
+// one-time browser install:
+//
+//	go run github.com/playwright-community/playwright-go/cmd/playwright install --with-deps chromium
+//
+// Dependencies: github.com/joho/godotenv (.env),
+// github.com/nyaruka/phonenumbers (phone parsing) and
+// github.com/playwright-community/playwright-go (-upload). Run `go mod tidy` once.
 //
 // File layout:
 //
@@ -25,6 +33,7 @@
 //	options.go  options, stats and registration helpers
 //	row.go      member -> CSV row mapping
 //	report.go   end-of-run summary
+//	upload.go   Twizzit import through Playwright (-upload)
 package main
 
 import (
@@ -88,6 +97,7 @@ func main() {
 		memberType  = flag.String("member-type", "Lid", `"Type lidmaatschap" for everyone else`)
 		bom         = flag.Bool("bom", false, "write a UTF-8 BOM (helps Excel recognise accents)")
 		semicolon   = flag.Bool("semicolon", false, "use ; as separator instead of ,")
+		upload      = flag.Bool("upload", false, "after writing the CSV, upload it to Twizzit with a headless browser (needs TWIZZIT_USER / TWIZZIT_PASS)")
 	)
 	var skipGroups, renameGroups, groupFuncs listFlag
 	flag.Var(&skipGroups, "skip-group", `Stamhoofd group to leave out of the afdeling columns, e.g. -skip-group Leiding (repeatable)`)
@@ -236,6 +246,16 @@ func main() {
 	}
 
 	printSummary(st, opts, *out)
+
+	if *upload {
+		// Close explicitly so everything is on disk before the browser reads it.
+		if err := f.Close(); err != nil {
+			fatal("closing %s: %v", *out, err)
+		}
+		if err := uploadToTwizzit(*out); err != nil {
+			fatal("uploading to Twizzit: %v", err)
+		}
+	}
 }
 
 func fatal(format string, args ...any) {
