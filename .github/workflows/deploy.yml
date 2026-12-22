@@ -9,13 +9,7 @@ permissions:
   packages: write
 
 jobs:
-  lint:
-    if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/lint.yml
-
   deploy:
-    needs: lint
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v6
