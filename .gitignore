@@ -3,3 +3,5 @@ contact_import.csv
 .DS_Store
 twizzit-session.json
 .screenshots
+.direnv
+.envrc
